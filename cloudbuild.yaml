@@ -1,0 +1,36 @@
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/skillmate-ai-api:$SHORT_SHA'
+      - './server'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'push'
+      - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/skillmate-ai-api:$SHORT_SHA'
+
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: gcloud
+    args:
+      - 'run'
+      - 'deploy'
+      - 'skillmate-ai-api'
+      - '--image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/skillmate-ai-api:$SHORT_SHA'
+      - '--region=${_REGION}'
+      - '--platform=managed'
+      - '--allow-unauthenticated'
+      - '--service-account=${_CLOUD_RUN_SA}'
+      - '--set-env-vars=NODE_ENV=production,FIREBASE_PROJECT_ID=$PROJECT_ID,CORS_ORIGIN=${_CORS_ORIGIN},GEMINI_MODEL=${_GEMINI_MODEL}'
+      - '--set-secrets=GEMINI_API_KEY=GEMINI_API_KEY:latest'
+
+substitutions:
+  _REGION: us-central1
+  _REPO: skillmate-repo
+  _CORS_ORIGIN: https://YOUR_FIREBASE_PROJECT_ID.web.app
+  _GEMINI_MODEL: gemini-4-hydrogen
+  _CLOUD_RUN_SA: skillmate-api-sa@$PROJECT_ID.iam.gserviceaccount.com
+
+images:
+  - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/skillmate-ai-api:$SHORT_SHA'

@@ -1,0 +1,800 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following Firestore data structures
+// under /databases/{database}/documents:
+//
+// 1. Collection: users
+//    Document ID: {userId} (must equal Firebase Auth UID)
+//    Fields:
+//      - uid: string (required, immutable, == userId)
+//      - displayName: string (required, 1..120 chars)
+//      - email: string (required, immutable, valid email, 3..254 chars)
+//      - college: string (required, 0..160 chars)
+//      - degree: string (required, 0..160 chars)
+//      - graduationYear: string (required, 0..20 chars)
+//      - targetRole: string (required, 0..160 chars)
+//      - currentSkills: list<string> (required, max 100 items, each 1..200 chars)
+//      - partialSkills: list<string> (required, max 100 items, each 1..200 chars)
+//      - experienceLevel: string (required, enum: beginner|intermediate|advanced)
+//      - xp: int (required, 0..10000000; 0 on create; +0..500 per update)
+//      - level: int (required, 1..100000; consistent with floor(xp/150)+1)
+//      - streakDays: int (required, 1..100000; 1 on create; bounded on update)
+//      - lastActiveDate: string (required, YYYY-MM-DD, 10 chars)
+//      - unlockedBadges: list<string> (required, max 6, valid badge IDs, monotonic)
+//      - awardedActions: list<string> (required, max 500, each 1..200 chars, non-shrinking)
+//      - createdAt: string (required, immutable, ISO-8601 date string)
+//      - updatedAt: string (required, ISO-8601 date string)
+//
+// 2. Subcollection: users/{userId}/analyses
+//    Document ID: {analysisId}
+//    Fields:
+//      - id: string (required, immutable, == analysisId)
+//      - userId: string (required, immutable, == userId)
+//      - rawDescription: string (required, immutable, 1..30000 chars)
+//      - isSampleData: bool (required, immutable)
+//      - jobTitle: string (required, immutable, 1..300 chars)
+//      - companyName: string (required, immutable, 0..300 chars)
+//      - experienceLevel: string (required, immutable, 1..200 chars)
+//      - requiredQualifications: list<string> (required, immutable, max 100)
+//      - responsibilities: list<string> (required, immutable, max 100)
+//      - toolsAndTechnologies: list<string> (required, immutable, max 150)
+//      - roleExplanation: map (required, immutable, exact keys)
+//      - technicalSkills: map (required, immutable, exact keys)
+//      - softSkills: list<map> (required, immutable, max 100)
+//      - checklist: list<map> (required, mutable, max 200)
+//      - skillDependencies: list<map> (required, immutable, max 200)
+//      - groundingNote: string (required, immutable, 0..3000 chars)
+//      - createdAt: string (required, immutable, ISO-8601 date string)
+//      - updatedAt: string (required, mutable, ISO-8601 date string)
+//
+// 3. Subcollection: users/{userId}/resumeMatches
+//    Document ID: {matchId} (immutable documents; read/create/delete only)
+//    Fields:
+//      - id: string (required, == matchId)
+//      - userId: string (required, == userId)
+//      - analysisId: string (required, 1..128 chars)
+//      - jobTitle: string (required, 1..300 chars)
+//      - matchScore: number (required, 0..100)
+//      - scoreBreakdown: map (required, exact keys)
+//      - matchingSkills: list<string> (required, max 150)
+//      - missingSkills: list<string> (required, max 150)
+//      - relevantProjects: list<string> (required, max 100)
+//      - relevantExperience: list<string> (required, max 100)
+//      - qualifications: list<string> (required, max 100)
+//      - strengths: list<string> (required, max 100)
+//      - improvements: list<string> (required, max 100)
+//      - disclaimer: string (required, 0..2000 chars)
+//      - fileName: string (required, 1..300 chars)
+//      - pageCount: int (optional, 0..500)
+//      - createdAt: string (required, ISO-8601 date string)
+//
+// 4. Subcollection: users/{userId}/roadmaps
+//    Document ID: {roadmapId}
+//    Fields:
+//      - id: string (required, immutable, == roadmapId)
+//      - userId: string (required, immutable, == userId)
+//      - analysisId: string (required, immutable, 1..128 chars)
+//      - jobTitle: string (required, immutable, 1..300 chars)
+//      - title: string (required, immutable, 1..300 chars)
+//      - targetWeeks: int (required, immutable, 1..52)
+//      - hoursPerDay: number (required, immutable, 0.5..24)
+//      - summary: string (required, immutable, 1..5000 chars)
+//      - weeks: list<map> (required, mutable, 1..52 weeks)
+//      - createdAt: string (required, immutable, ISO-8601 date string)
+//      - updatedAt: string (required, mutable, ISO-8601 date string)
+//
+// 5. Subcollection: users/{userId}/interviews
+//    Document ID: {interviewId} (immutable documents; read/create/delete only)
+//    Fields:
+//      - id: string (required, == interviewId)
+//      - userId: string (required, == userId)
+//      - analysisId: string (required, 1..128 chars)
+//      - jobTitle: string (required, 1..300 chars)
+//      - mode: string (required, enum: technical|hr|scenario|beginner|job_specific)
+//      - question: string (required, 1..3000 chars)
+//      - focusSkill: string (required, 1..300 chars)
+//      - answer: string (required, 1..15000 chars)
+//      - evaluation: map (required, exact keys + bounded rubric)
+//      - createdAt: string (required, ISO-8601 date string)
+//
+// 6. Subcollection: users/{userId}/projects
+//    Document ID: {projectId}
+//    Fields:
+//      - id: string (required, immutable, == projectId)
+//      - userId: string (required, immutable, == userId)
+//      - analysisId: string (required, immutable, 1..128 chars)
+//      - jobTitle: string (required, immutable, 1..300 chars)
+//      - status: string (required, mutable, enum: recommended|in_progress|completed; 'recommended' on create)
+//      - completedMilestones: list<string> (required, mutable, max 50, subset of project.implementationMilestones; empty on create)
+//      - project: map (required, immutable, exact keys)
+//      - createdAt: string (required, immutable, ISO-8601 date string)
+//      - updatedAt: string (required, mutable, ISO-8601 date string)
+//
+// 7. Subcollection: users/{userId}/progress
+//    Document ID: {progressId} (immutable documents; read/create/delete only)
+//    Fields:
+//      - id: string (required, == progressId)
+//      - userId: string (required, == userId)
+//      - analysisId: string (required, 1..128 chars)
+//      - jobTitle: string (required, 1..300 chars)
+//      - type: string (required, enum: skill_gap|readiness_snapshot)
+//      - skillGap: map (optional overall, required when type == 'skill_gap')
+//      - readinessScore: number (optional, 0..100)
+//      - notes: string (optional, 0..2000 chars)
+//      - createdAt: string (required, ISO-8601 date string)
+//
+// 8. Subcollection: users/{userId}/achievements
+//    Document ID: {achievementId} (valid badge ID; read/create only)
+//    Fields:
+//      - id: string (required, == achievementId)
+//      - userId: string (required, == userId)
+//      - badgeId: string (required, == achievementId)
+//      - badgeName: string (required, 1..120 chars)
+//      - description: string (required, 1..500 chars)
+//      - xpBonus: int (required, 1..200)
+//      - unlockedAt: string (required, ISO-8601 date string)
+//      - createdAt: string (required, ISO-8601 date string)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny all paths unless explicitly matched below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        isValidString(request.resource.data[field], minLen, maxLen);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() >= 20 &&
+        dateStr.size() <= 35 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})$");
+    }
+
+    function isValidDayKey(dayStr) {
+      return dayStr is string &&
+        dayStr.size() == 10 &&
+        dayStr.matches("^\\d{4}-\\d{2}-\\d{2}$");
+    }
+
+    function isValidList(lst, maxSize) {
+      return lst is list && lst.size() <= maxSize;
+    }
+
+    function isBoundedStringList(lst, minItems, maxItems, minItemLen, maxItemLen) {
+      return lst is list &&
+        lst.size() >= minItems &&
+        lst.size() <= maxItems &&
+        (lst.size() == 0 || (
+          isValidString(lst[0], minItemLen, maxItemLen) &&
+          isValidString(lst[lst.size() - 1], minItemLen, maxItemLen)
+        ));
+    }
+
+    function isValidMap(mapData, requiredKeys, allowedKeys) {
+      return mapData is map &&
+        mapData.keys().hasAll(requiredKeys) &&
+        mapData.keys().hasOnly(allowedKeys);
+    }
+
+    function isValidSkillLevel(level) {
+      return level is string && level in ['beginner', 'intermediate', 'advanced'];
+    }
+
+    function isValidImportance(importance) {
+      return importance is string && importance in ['mandatory', 'preferred'];
+    }
+
+    function validBadgeIds() {
+      return [
+        'first_analysis',
+        'skill_explorer',
+        'roadmap_starter',
+        'interview_warrior',
+        'project_builder',
+        'consistency_champion'
+      ];
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // --- 1. UserProfile ---
+    function isValidUserProfile(data, userId) {
+      let fields = [
+        'uid', 'displayName', 'email', 'college', 'degree',
+        'graduationYear', 'targetRole', 'currentSkills', 'partialSkills',
+        'experienceLevel', 'xp', 'level', 'streakDays', 'lastActiveDate',
+        'unlockedBadges', 'awardedActions', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(fields) &&
+        hasOnlyAllowedFields(fields) &&
+        data.uid is string && data.uid == userId &&
+        validStringLength('displayName', 1, 120) &&
+        isValidEmail(data.email) &&
+        validStringLength('college', 0, 160) &&
+        validStringLength('degree', 0, 160) &&
+        validStringLength('graduationYear', 0, 20) &&
+        validStringLength('targetRole', 0, 160) &&
+        isBoundedStringList(data.currentSkills, 0, 100, 1, 200) &&
+        isBoundedStringList(data.partialSkills, 0, 100, 1, 200) &&
+        isValidSkillLevel(data.experienceLevel) &&
+        data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
+        data.level is int && data.level >= 1 && data.level <= 100000 &&
+        data.xp >= (data.level - 1) * 150 && data.xp < data.level * 150 &&
+        data.streakDays is int && data.streakDays >= 1 && data.streakDays <= 100000 &&
+        isValidDayKey(data.lastActiveDate) &&
+        isValidList(data.unlockedBadges, 6) &&
+        data.unlockedBadges.hasOnly(validBadgeIds()) &&
+        isBoundedStringList(data.awardedActions, 0, 500, 1, 200) &&
+        isValidDateString(data.createdAt) &&
+        isValidDateString(data.updatedAt);
+    }
+
+    function isValidUserProfileCreate(data, userId) {
+      return isValidUserProfile(data, userId) &&
+        uidUnchanged() &&
+        data.xp == 0 &&
+        data.level == 1 &&
+        data.streakDays == 1 &&
+        data.unlockedBadges.size() == 0 &&
+        data.awardedActions.size() == 0;
+    }
+
+    function isValidUserProfileUpdate(data, userId) {
+      return isValidUserProfile(data, userId) &&
+        uidNotModified() &&
+        areImmutableFieldsUnchanged(['uid', 'email', 'createdAt']) &&
+        data.xp >= resource.data.xp &&
+        data.xp <= resource.data.xp + 500 &&
+        (
+          (data.lastActiveDate == resource.data.lastActiveDate && data.streakDays == resource.data.streakDays) ||
+          (data.lastActiveDate != resource.data.lastActiveDate && data.streakDays >= 1 && data.streakDays <= resource.data.streakDays + 1)
+        ) &&
+        data.unlockedBadges.hasAll(resource.data.unlockedBadges) &&
+        data.awardedActions.size() >= resource.data.awardedActions.size();
+    }
+
+    // --- 2. SavedJobAnalysis ---
+    function isValidSkillItem(item) {
+      let keys = ['name', 'importance', 'level', 'evidence'];
+      return isValidMap(item, keys, keys) &&
+        isValidString(item.name, 1, 200) &&
+        isValidImportance(item.importance) &&
+        isValidSkillLevel(item.level) &&
+        isValidString(item.evidence, 0, 2000);
+    }
+
+    function isValidSkillItemList(lst) {
+      return isValidList(lst, 100) &&
+        (lst.size() == 0 || (
+          isValidSkillItem(lst[0]) &&
+          isValidSkillItem(lst[lst.size() - 1])
+        ));
+    }
+
+    function isValidSoftSkillItem(item) {
+      let keys = ['name', 'importance', 'context'];
+      return isValidMap(item, keys, keys) &&
+        isValidString(item.name, 1, 200) &&
+        isValidImportance(item.importance) &&
+        isValidString(item.context, 1, 2000);
+    }
+
+    function isValidSoftSkillList(lst) {
+      return isValidList(lst, 100) &&
+        (lst.size() == 0 || (
+          isValidSoftSkillItem(lst[0]) &&
+          isValidSoftSkillItem(lst[lst.size() - 1])
+        ));
+    }
+
+    function isValidChecklistItem(item) {
+      let keys = [
+        'id', 'skillName', 'category', 'whyImportant',
+        'priority', 'level', 'practicalActivity', 'completed'
+      ];
+      return isValidMap(item, keys, keys) &&
+        isValidString(item.id, 1, 128) &&
+        isValidString(item.skillName, 1, 200) &&
+        isValidString(item.category, 1, 150) &&
+        isValidString(item.whyImportant, 1, 2000) &&
+        item.priority is string && item.priority in ['high', 'medium', 'low'] &&
+        isValidSkillLevel(item.level) &&
+        isValidString(item.practicalActivity, 1, 2000) &&
+        item.completed is bool;
+    }
+
+    function isValidChecklist(lst) {
+      return isValidList(lst, 200) &&
+        (lst.size() == 0 || (
+          isValidChecklistItem(lst[0]) &&
+          isValidChecklistItem(lst[lst.size() - 1])
+        ));
+    }
+
+    function isValidDependencyNode(node) {
+      let keys = [
+        'id', 'skillName', 'prerequisites', 'category',
+        'learningOrder', 'relationshipNote', 'confidenceType'
+      ];
+      return isValidMap(node, keys, keys) &&
+        isValidString(node.id, 1, 128) &&
+        isValidString(node.skillName, 1, 200) &&
+        isBoundedStringList(node.prerequisites, 0, 50, 0, 200) &&
+        isValidString(node.category, 1, 150) &&
+        node.learningOrder is int && node.learningOrder >= 1 && node.learningOrder <= 500 &&
+        isValidString(node.relationshipNote, 1, 2000) &&
+        node.confidenceType is string &&
+        node.confidenceType in ['established_prerequisite', 'suggested_learning_order'];
+    }
+
+    function isValidDependencyList(lst) {
+      return isValidList(lst, 200) &&
+        (lst.size() == 0 || (
+          isValidDependencyNode(lst[0]) &&
+          isValidDependencyNode(lst[lst.size() - 1])
+        ));
+    }
+
+    function isValidRoleExplanation(re) {
+      let keys = [
+        'whatJobMeans', 'dailyWork', 'mainResponsibilities',
+        'requiredKnowledge', 'suitableFor', 'beginnerSummary'
+      ];
+      return isValidMap(re, keys, keys) &&
+        isValidString(re.whatJobMeans, 1, 8000) &&
+        isBoundedStringList(re.dailyWork, 1, 60, 0, 2000) &&
+        isBoundedStringList(re.mainResponsibilities, 1, 60, 0, 2000) &&
+        isBoundedStringList(re.requiredKnowledge, 1, 60, 0, 2000) &&
+        isValidString(re.suitableFor, 1, 4000) &&
+        isValidString(re.beginnerSummary, 1, 6000);
+    }
+
+    function isValidTechnicalSkills(ts) {
+      let keys = [
+        'programmingLanguages', 'frameworks', 'databases',
+        'tools', 'platforms', 'technicalConcepts'
+      ];
+      return isValidMap(ts, keys, keys) &&
+        isValidSkillItemList(ts.programmingLanguages) &&
+        isValidSkillItemList(ts.frameworks) &&
+        isValidSkillItemList(ts.databases) &&
+        isValidSkillItemList(ts.tools) &&
+        isValidSkillItemList(ts.platforms) &&
+        isValidSkillItemList(ts.technicalConcepts);
+    }
+
+    function isValidJobAnalysis(data, userId, analysisId) {
+      let fields = [
+        'id', 'userId', 'rawDescription', 'isSampleData', 'createdAt', 'updatedAt',
+        'jobTitle', 'companyName', 'experienceLevel', 'requiredQualifications',
+        'responsibilities', 'toolsAndTechnologies', 'roleExplanation',
+        'technicalSkills', 'softSkills', 'checklist', 'skillDependencies', 'groundingNote'
+      ];
+      return hasRequiredFields(fields) &&
+        hasOnlyAllowedFields(fields) &&
+        data.id is string && data.id == analysisId &&
+        data.userId is string && data.userId == userId &&
+        validStringLength('rawDescription', 1, 30000) &&
+        data.isSampleData is bool &&
+        isValidDateString(data.createdAt) &&
+        isValidDateString(data.updatedAt) &&
+        validStringLength('jobTitle', 1, 300) &&
+        validStringLength('companyName', 0, 300) &&
+        validStringLength('experienceLevel', 1, 200) &&
+        isBoundedStringList(data.requiredQualifications, 0, 100, 0, 2000) &&
+        isBoundedStringList(data.responsibilities, 0, 100, 0, 2000) &&
+        isBoundedStringList(data.toolsAndTechnologies, 0, 150, 0, 200) &&
+        isValidRoleExplanation(data.roleExplanation) &&
+        isValidTechnicalSkills(data.technicalSkills) &&
+        isValidSoftSkillList(data.softSkills) &&
+        isValidChecklist(data.checklist) &&
+        isValidDependencyList(data.skillDependencies) &&
+        validStringLength('groundingNote', 0, 3000);
+    }
+
+    // --- 3. SavedResumeMatch ---
+    function isValidScoreBreakdown(sb) {
+      let keys = [
+        'matchedMandatoryCount', 'totalMandatoryCount',
+        'matchedPreferredCount', 'totalPreferredCount',
+        'formulaExplanation'
+      ];
+      return isValidMap(sb, keys, keys) &&
+        sb.matchedMandatoryCount is int && sb.matchedMandatoryCount >= 0 && sb.matchedMandatoryCount <= 1000 &&
+        sb.totalMandatoryCount is int && sb.totalMandatoryCount >= 0 && sb.totalMandatoryCount <= 1000 &&
+        sb.matchedPreferredCount is int && sb.matchedPreferredCount >= 0 && sb.matchedPreferredCount <= 1000 &&
+        sb.totalPreferredCount is int && sb.totalPreferredCount >= 0 && sb.totalPreferredCount <= 1000 &&
+        isValidString(sb.formulaExplanation, 1, 2000);
+    }
+
+    function isValidResumeMatch(data, userId, matchId) {
+      let required = [
+        'id', 'userId', 'analysisId', 'jobTitle', 'createdAt',
+        'matchScore', 'scoreBreakdown', 'matchingSkills', 'missingSkills',
+        'relevantProjects', 'relevantExperience', 'qualifications',
+        'strengths', 'improvements', 'disclaimer', 'fileName'
+      ];
+      let allowed = [
+        'id', 'userId', 'analysisId', 'jobTitle', 'createdAt',
+        'matchScore', 'scoreBreakdown', 'matchingSkills', 'missingSkills',
+        'relevantProjects', 'relevantExperience', 'qualifications',
+        'strengths', 'improvements', 'disclaimer', 'fileName', 'pageCount'
+      ];
+      return hasRequiredFields(required) &&
+        hasOnlyAllowedFields(allowed) &&
+        data.id is string && data.id == matchId &&
+        data.userId is string && data.userId == userId &&
+        validStringLength('analysisId', 1, 128) &&
+        validStringLength('jobTitle', 1, 300) &&
+        isValidDateString(data.createdAt) &&
+        data.matchScore is number && data.matchScore >= 0 && data.matchScore <= 100 &&
+        isValidScoreBreakdown(data.scoreBreakdown) &&
+        isBoundedStringList(data.matchingSkills, 0, 150, 0, 200) &&
+        isBoundedStringList(data.missingSkills, 0, 150, 0, 200) &&
+        isBoundedStringList(data.relevantProjects, 0, 100, 0, 2000) &&
+        isBoundedStringList(data.relevantExperience, 0, 100, 0, 2000) &&
+        isBoundedStringList(data.qualifications, 0, 100, 0, 2000) &&
+        isBoundedStringList(data.strengths, 0, 100, 0, 2000) &&
+        isBoundedStringList(data.improvements, 0, 100, 0, 2000) &&
+        validStringLength('disclaimer', 0, 2000) &&
+        validStringLength('fileName', 1, 300) &&
+        (!('pageCount' in data) || (data.pageCount is int && data.pageCount >= 0 && data.pageCount <= 500));
+    }
+
+    // --- 4. SavedRoadmap ---
+    function isValidRoadmapTask(task) {
+      let keys = [
+        'id', 'dayLabel', 'title', 'taskType',
+        'estimatedMinutes', 'description', 'completed'
+      ];
+      return isValidMap(task, keys, keys) &&
+        isValidString(task.id, 1, 128) &&
+        isValidString(task.dayLabel, 1, 100) &&
+        isValidString(task.title, 1, 300) &&
+        task.taskType is string && task.taskType in ['study', 'practice', 'mini_project', 'revision'] &&
+        task.estimatedMinutes is int && task.estimatedMinutes >= 1 && task.estimatedMinutes <= 1440 &&
+        isValidString(task.description, 1, 3000) &&
+        task.completed is bool;
+    }
+
+    function isValidRoadmapWeek(week) {
+      let keys = [
+        'weekNumber', 'theme', 'objectives',
+        'dailyTasks', 'miniProject', 'revisionTask'
+      ];
+      return isValidMap(week, keys, keys) &&
+        week.weekNumber is int && week.weekNumber >= 1 && week.weekNumber <= 52 &&
+        isValidString(week.theme, 1, 300) &&
+        isBoundedStringList(week.objectives, 1, 30, 0, 1500) &&
+        week.dailyTasks is list &&
+        week.dailyTasks.size() >= 1 &&
+        week.dailyTasks.size() <= 31 &&
+        isValidRoadmapTask(week.dailyTasks[0]) &&
+        isValidRoadmapTask(week.dailyTasks[week.dailyTasks.size() - 1]) &&
+        isValidString(week.miniProject, 1, 3000) &&
+        isValidString(week.revisionTask, 1, 3000);
+    }
+
+    function isValidRoadmap(data, userId, roadmapId) {
+      let fields = [
+        'id', 'userId', 'analysisId', 'jobTitle',
+        'title', 'targetWeeks', 'hoursPerDay', 'summary',
+        'weeks', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(fields) &&
+        hasOnlyAllowedFields(fields) &&
+        data.id is string && data.id == roadmapId &&
+        data.userId is string && data.userId == userId &&
+        validStringLength('analysisId', 1, 128) &&
+        validStringLength('jobTitle', 1, 300) &&
+        validStringLength('title', 1, 300) &&
+        data.targetWeeks is int && data.targetWeeks >= 1 && data.targetWeeks <= 52 &&
+        data.hoursPerDay is number && data.hoursPerDay >= 0.5 && data.hoursPerDay <= 24 &&
+        validStringLength('summary', 1, 5000) &&
+        data.weeks is list &&
+        data.weeks.size() >= 1 &&
+        data.weeks.size() <= 52 &&
+        isValidRoadmapWeek(data.weeks[0]) &&
+        isValidRoadmapWeek(data.weeks[data.weeks.size() - 1]) &&
+        isValidDateString(data.createdAt) &&
+        isValidDateString(data.updatedAt);
+    }
+
+    // --- 5. SavedInterview ---
+    function isValidInterviewRubric(rubric) {
+      let keys = [
+        'relevance', 'conceptualUnderstanding', 'clarity',
+        'completeness', 'practicalReasoning'
+      ];
+      return isValidMap(rubric, keys, keys) &&
+        rubric.relevance is number && rubric.relevance >= 0 && rubric.relevance <= 20 &&
+        rubric.conceptualUnderstanding is number && rubric.conceptualUnderstanding >= 0 && rubric.conceptualUnderstanding <= 20 &&
+        rubric.clarity is number && rubric.clarity >= 0 && rubric.clarity <= 20 &&
+        rubric.completeness is number && rubric.completeness >= 0 && rubric.completeness <= 20 &&
+        rubric.practicalReasoning is number && rubric.practicalReasoning >= 0 && rubric.practicalReasoning <= 20;
+    }
+
+    function isValidInterviewEvaluation(ev) {
+      let keys = [
+        'overallScore', 'rubric', 'strengths', 'gaps',
+        'improvements', 'sampleStrongOutline', 'disclaimer'
+      ];
+      return isValidMap(ev, keys, keys) &&
+        ev.overallScore is number && ev.overallScore >= 0 && ev.overallScore <= 100 &&
+        isValidInterviewRubric(ev.rubric) &&
+        isBoundedStringList(ev.strengths, 0, 50, 0, 2000) &&
+        isBoundedStringList(ev.gaps, 0, 50, 0, 2000) &&
+        isBoundedStringList(ev.improvements, 0, 50, 0, 2000) &&
+        isValidString(ev.sampleStrongOutline, 1, 5000) &&
+        isValidString(ev.disclaimer, 0, 2000);
+    }
+
+    function isValidInterview(data, userId, interviewId) {
+      let fields = [
+        'id', 'userId', 'analysisId', 'jobTitle', 'mode',
+        'question', 'focusSkill', 'answer', 'evaluation', 'createdAt'
+      ];
+      return hasRequiredFields(fields) &&
+        hasOnlyAllowedFields(fields) &&
+        data.id is string && data.id == interviewId &&
+        data.userId is string && data.userId == userId &&
+        validStringLength('analysisId', 1, 128) &&
+        validStringLength('jobTitle', 1, 300) &&
+        data.mode is string && data.mode in ['technical', 'hr', 'scenario', 'beginner', 'job_specific'] &&
+        validStringLength('question', 1, 3000) &&
+        validStringLength('focusSkill', 1, 300) &&
+        validStringLength('answer', 1, 15000) &&
+        isValidInterviewEvaluation(data.evaluation) &&
+        isValidDateString(data.createdAt);
+    }
+
+    // --- 6. SavedProjectPlan ---
+    function isValidRecommendedProject(proj) {
+      let keys = [
+        'id', 'title', 'problemStatement', 'technologiesRequired',
+        'skillsDeveloped', 'difficulty', 'estimatedHours',
+        'expectedOutcome', 'implementationMilestones'
+      ];
+      return isValidMap(proj, keys, keys) &&
+        isValidString(proj.id, 1, 128) &&
+        isValidString(proj.title, 1, 300) &&
+        isValidString(proj.problemStatement, 1, 5000) &&
+        isBoundedStringList(proj.technologiesRequired, 1, 100, 0, 200) &&
+        isBoundedStringList(proj.skillsDeveloped, 1, 100, 0, 200) &&
+        isValidSkillLevel(proj.difficulty) &&
+        proj.estimatedHours is int && proj.estimatedHours >= 1 && proj.estimatedHours <= 1000 &&
+        isValidString(proj.expectedOutcome, 1, 5000) &&
+        isBoundedStringList(proj.implementationMilestones, 1, 50, 1, 1000);
+    }
+
+    function isValidProjectPlan(data, userId, projectId) {
+      let fields = [
+        'id', 'userId', 'analysisId', 'jobTitle', 'status',
+        'completedMilestones', 'project', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(fields) &&
+        hasOnlyAllowedFields(fields) &&
+        data.id is string && data.id == projectId &&
+        data.userId is string && data.userId == userId &&
+        validStringLength('analysisId', 1, 128) &&
+        validStringLength('jobTitle', 1, 300) &&
+        data.status is string && data.status in ['recommended', 'in_progress', 'completed'] &&
+        isValidRecommendedProject(data.project) &&
+        isValidList(data.completedMilestones, 50) &&
+        data.completedMilestones.hasOnly(data.project.implementationMilestones) &&
+        isValidDateString(data.createdAt) &&
+        isValidDateString(data.updatedAt);
+    }
+
+    // --- 7. SavedProgressSnapshot ---
+    function isValidHighPriorityGap(gap) {
+      let keys = ['skill', 'reason', 'estimatedEffort'];
+      return isValidMap(gap, keys, keys) &&
+        isValidString(gap.skill, 1, 200) &&
+        isValidString(gap.reason, 1, 2000) &&
+        isValidString(gap.estimatedEffort, 1, 200);
+    }
+
+    function isValidSkillGap(sg) {
+      let keys = [
+        'possessedSkills', 'partiallyKnownSkills', 'missingSkills',
+        'highPriorityGaps', 'suggestedNextSteps', 'coveragePercent'
+      ];
+      return isValidMap(sg, keys, keys) &&
+        isBoundedStringList(sg.possessedSkills, 0, 150, 0, 200) &&
+        isBoundedStringList(sg.partiallyKnownSkills, 0, 150, 0, 200) &&
+        isBoundedStringList(sg.missingSkills, 0, 150, 0, 200) &&
+        isValidList(sg.highPriorityGaps, 100) &&
+        (sg.highPriorityGaps.size() == 0 || (
+          isValidHighPriorityGap(sg.highPriorityGaps[0]) &&
+          isValidHighPriorityGap(sg.highPriorityGaps[sg.highPriorityGaps.size() - 1])
+        )) &&
+        isBoundedStringList(sg.suggestedNextSteps, 0, 100, 0, 2000) &&
+        sg.coveragePercent is number && sg.coveragePercent >= 0 && sg.coveragePercent <= 100;
+    }
+
+    function isValidProgressSnapshot(data, userId, progressId) {
+      let required = ['id', 'userId', 'analysisId', 'jobTitle', 'type', 'createdAt'];
+      let allowed = [
+        'id', 'userId', 'analysisId', 'jobTitle', 'type',
+        'skillGap', 'readinessScore', 'notes', 'createdAt'
+      ];
+      return hasRequiredFields(required) &&
+        hasOnlyAllowedFields(allowed) &&
+        data.id is string && data.id == progressId &&
+        data.userId is string && data.userId == userId &&
+        validStringLength('analysisId', 1, 128) &&
+        validStringLength('jobTitle', 1, 300) &&
+        data.type is string && data.type in ['skill_gap', 'readiness_snapshot'] &&
+        (data.type != 'skill_gap' || 'skillGap' in data) &&
+        (!('skillGap' in data) || isValidSkillGap(data.skillGap)) &&
+        (!('readinessScore' in data) || (data.readinessScore is number && data.readinessScore >= 0 && data.readinessScore <= 100)) &&
+        isValidOptionalString('notes', 0, 2000) &&
+        isValidDateString(data.createdAt);
+    }
+
+    // --- 8. AchievementRecord ---
+    function isValidAchievement(data, userId, achievementId) {
+      let fields = [
+        'id', 'userId', 'badgeId', 'badgeName',
+        'description', 'xpBonus', 'unlockedAt', 'createdAt'
+      ];
+      return hasRequiredFields(fields) &&
+        hasOnlyAllowedFields(fields) &&
+        achievementId in validBadgeIds() &&
+        data.id is string && data.id == achievementId &&
+        data.userId is string && data.userId == userId &&
+        data.badgeId is string && data.badgeId == achievementId &&
+        validStringLength('badgeName', 1, 120) &&
+        validStringLength('description', 1, 500) &&
+        data.xpBonus is int && data.xpBonus >= 1 && data.xpBonus <= 200 &&
+        isValidDateString(data.unlockedAt) &&
+        isValidDateString(data.createdAt);
+    }
+
+    // ===============================================================
+    // Collection Rules (Strictly Owner-Scoped)
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserProfileCreate(request.resource.data, userId);
+      allow update: if isOwner(userId) && isValidUserProfileUpdate(request.resource.data, userId);
+      allow delete: if false;
+
+      match /analyses/{analysisId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidJobAnalysis(request.resource.data, userId, analysisId);
+        allow update: if isOwner(userId) &&
+          isValidJobAnalysis(request.resource.data, userId, analysisId) &&
+          areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checklist', 'updatedAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /resumeMatches/{matchId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidResumeMatch(request.resource.data, userId, matchId);
+        allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      match /roadmaps/{roadmapId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidRoadmap(request.resource.data, userId, roadmapId);
+        allow update: if isOwner(userId) &&
+          isValidRoadmap(request.resource.data, userId, roadmapId) &&
+          areImmutableFieldsUnchanged([
+            'id', 'userId', 'analysisId', 'jobTitle', 'title',
+            'targetWeeks', 'hoursPerDay', 'summary', 'createdAt'
+          ]) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['weeks', 'updatedAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /interviews/{interviewId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidInterview(request.resource.data, userId, interviewId);
+        allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      match /projects/{projectId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidProjectPlan(request.resource.data, userId, projectId) &&
+          request.resource.data.status == 'recommended' &&
+          request.resource.data.completedMilestones.size() == 0;
+        allow update: if isOwner(userId) &&
+          isValidProjectPlan(request.resource.data, userId, projectId) &&
+          areImmutableFieldsUnchanged([
+            'id', 'userId', 'analysisId', 'jobTitle', 'project', 'createdAt'
+          ]) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'completedMilestones', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId);
+      }
+
+      match /progress/{progressId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidProgressSnapshot(request.resource.data, userId, progressId);
+        allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      match /achievements/{achievementId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidAchievement(request.resource.data, userId, achievementId);
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

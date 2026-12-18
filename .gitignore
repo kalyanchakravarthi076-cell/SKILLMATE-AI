@@ -1,0 +1,45 @@
+# Environment & Secrets
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.pem
+*firebase-adminsdk*.json
+*service-account*.json
+serviceAccountKey.json
+credentials*.json
+
+# Dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# Build Outputs
+dist/
+build/
+client/dist/
+server/dist/
+.dataconnect/
+
+# Firebase Local Cache & Debug Logs
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+dataconnect-debug.log*
+emulator-data/
+
+# Testing & Coverage
+coverage/
+*.lcov
+
+# Local Dev Persistence
+server/data/
+
+# Logs & OS Files
+logs/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
